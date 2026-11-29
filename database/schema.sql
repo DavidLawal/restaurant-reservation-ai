@@ -71,7 +71,7 @@ CREATE TABLE reservations (
 );
 
 INSERT INTO menu_items (name, description, price, category)
-VALUES ('Classic Burger', 'Beef patty with chedder', 14.99, 'Mains');
+VALUES ('Classic Burger', 'Beef patty with cheddar', 14.99, 'Mains');
 
 INSERT INTO menu_items (name, description, price, category)
 VALUES ('French Fries', 'Crispy golden fries', 4.50, 'Sides');

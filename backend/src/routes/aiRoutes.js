@@ -1,8 +1,18 @@
 import express from "express";
 import { sql, getPool } from "../config/db.js";
 import { requireAuth } from "../middleware/auth.js";
+import { z } from "zod";
+import { validate } from "../middleware/validate.js";
 
 const router = express.Router();
+
+const chatSchema = z.object({
+  message: z
+    .string({ error: "Message is required" })
+    .trim()
+    .min(1, "Message is required")
+    .max(1000, "Message must be 1000 characters or less"),
+});
 
 // "AI" recommendations (simple)
 router.get("/recommendations", requireAuth, async (req, res) => {
@@ -30,7 +40,7 @@ router.get("/recommendations", requireAuth, async (req, res) => {
   }
 });
 
-router.post("/chat", requireAuth, async (req, res) => {
+router.post("/chat", requireAuth, validate(chatSchema), async (req, res) => {
   const { message } = req.body;
 
   let reply = "Hello! I'm your restaurant assistant.";

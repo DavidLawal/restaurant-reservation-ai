@@ -1,8 +1,39 @@
 import express from "express";
 import { sql, getPool } from "../config/db.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { z } from "zod";
+import { validate } from "../middleware/validate.js";
+import { idSchema } from "../validation/common.js";
 
 const router = express.Router();
+
+export const ORDER_STATUSES = ["pending", "preparing", "ready", "delivered", "cancelled"];
+
+const orderSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        menu_item_id: z
+          .number({ error: "Menu item id must be a number" })
+          .int("Menu item id must be a whole number")
+          .positive("Menu item id must be positive"),
+        quantity: z
+          .number({ error: "Quantity must be a number" })
+          .int("Quantity must be a whole number")
+          .min(1, "Quantity must be at least 1")
+          .max(20, "Quantity can't be more than 20"),
+      }),
+      { error: "Order items are required" }
+    )
+    .min(1, "An order needs at least one item")
+    .max(50, "An order can't have more than 50 items"),
+});
+
+const orderStatusSchema = z.object({
+  status: z.enum(ORDER_STATUSES, {
+    error: `Status must be one of: ${ORDER_STATUSES.join(", ")}`,
+  }),
+});
 
 
 router.get("/", requireAuth, async (req, res) => {
@@ -26,28 +57,21 @@ router.get("/", requireAuth, async (req, res) => {
 });
 
 
-router.post("/", requireAuth, async (req, res) => {
+router.post("/", requireAuth, validate(orderSchema), async (req, res) => {
   const { items } = req.body;
-
-  if (!items || !Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ message: "Order items are required" });
-  }
+  let transaction;
 
   try {
     const pool = await getPool();
-    const transaction = new sql.Transaction(pool);
+    transaction = new sql.Transaction(pool);
 
     await transaction.begin();
 
     let totalPrice = 0;
+    const prices = new Map();
 
     for (const item of items) {
       const { menu_item_id, quantity } = item;
-
-      if (!menu_item_id || !quantity || quantity <= 0) {
-        await transaction.rollback();
-        return res.status(400).json({ message: "Invalid item data" });
-      }
 
       const priceResult = await transaction
         .request()
@@ -72,8 +96,12 @@ router.post("/", requireAuth, async (req, res) => {
           .json({ message: `Menu item ${menu_item_id} not available` });
       }
 
+      prices.set(menu_item_id, menuItem.price);
       totalPrice += Number(menuItem.price) * quantity;
     }
+
+    // Round to cents so floating-point maths can't leave 23.990000000000002
+    totalPrice = Math.round(totalPrice * 100) / 100;
 
     const orderResult = await transaction
       .request()
@@ -89,13 +117,7 @@ router.post("/", requireAuth, async (req, res) => {
 
     for (const item of items) {
       const { menu_item_id, quantity } = item;
-
-      const priceResult = await transaction
-        .request()
-        .input("id", sql.Int, menu_item_id)
-        .query("SELECT price FROM menu_items WHERE id = @id");
-
-      const price = priceResult.recordset[0].price;
+      const price = prices.get(menu_item_id);
 
       await transaction
         .request()
@@ -118,12 +140,16 @@ router.post("/", requireAuth, async (req, res) => {
       totalPrice,
     });
   } catch (err) {
+    // If something failed halfway, undo the half-saved order
+    if (transaction) {
+      try { await transaction.rollback(); } catch { /* already rolled back or never started */ }
+    }
     console.error("POST /orders error:", err);
     res.status(500).json({ message: "Server error" });
   }
 });
 
-router.get("/:id", requireAuth, async (req, res) => {
+router.get("/:id", requireAuth, validate(idSchema, "params"), async (req, res) => {
   try {
     const pool = await getPool();
 
@@ -158,19 +184,23 @@ router.get("/:id", requireAuth, async (req, res) => {
 });
 
 
-router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
+router.patch("/:id", requireAuth, requireRole("admin"), validate(idSchema, "params"), validate(orderStatusSchema), async (req, res) => {
   const { status } = req.body;
 
   try {
     const pool = await getPool();
 
-    await pool
+    const result = await pool
       .request()
       .input("id", sql.Int, req.params.id)
       .input("status", sql.VarChar(20), status)
       .query(
         "UPDATE orders SET status = @status WHERE id = @id"
       );
+
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ message: "Order not found" });
+    }
 
     res.json({ message: "Order status updated" });
   } catch (err) {
@@ -179,7 +209,7 @@ router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
   }
 });
 
-router.delete("/:id", requireAuth, async (req, res) => {
+router.delete("/:id", requireAuth, validate(idSchema, "params"), async (req, res) => {
   try {
     const pool = await getPool();
 

@@ -1,6 +1,22 @@
 import express from "express";
 import { sql, getPool } from "../config/db.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { z } from "zod";
+import { validate } from "../middleware/validate.js";
+import { idSchema } from "../validation/common.js";
+
+const eventSchema = z
+   .object({
+      title: z.string({error: "Title is required"}).trim().min(1, "Title is required").max(100, "Title must be 100 characters or less"),
+      description: z.string().optional(),
+      event_date: z.iso.datetime({local: true, error: "Please enter a valid date and time"}),
+      capacity: z.number({error: "Capacity must be a number"}).int("Capacity must be a whole number").min(1, "Capacity must be at least 1"),
+      available_seats: z.number({ error: "Available seats must be a number" }).int("Available seats must be a whole number").min(0, "Available seats can't be negative"),
+   })
+    .refine((data) => data.available_seats <= data.capacity, {
+        message: "Available seats can't be more than capacity",
+        path: ["available_seats"],
+   });
 
 const router = express.Router();
 
@@ -17,7 +33,7 @@ router.get("/", async (req, res) => {
   }
 });
 
-router.get("/:id", async (req, res) => {
+router.get("/:id", validate(idSchema, "params"), async (req, res) => {
   const { id } = req.params;
 
   try {
@@ -38,7 +54,7 @@ router.get("/:id", async (req, res) => {
   }
 });
 
-router.post("/", requireAuth, requireRole("admin"), async (req, res) => {
+router.post("/", requireAuth, requireRole("admin"), validate(eventSchema), async (req, res) => {
   const { title, description, event_date, capacity, available_seats } = req.body;
 
   try {
@@ -62,13 +78,13 @@ router.post("/", requireAuth, requireRole("admin"), async (req, res) => {
   }
 });
 
-router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
+router.patch("/:id", requireAuth, requireRole("admin"), validate(idSchema, "params"), validate(eventSchema), async (req, res) => {
   const { id } = req.params;
   const { title, description, event_date, capacity, available_seats } = req.body;
 
   try {
     const pool = await getPool();
-    await pool
+    const result = await pool
       .request()
       .input("id", sql.Int, id)
       .input("title", sql.VarChar(100), title)
@@ -86,6 +102,10 @@ router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
          WHERE id = @id`
       );
 
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ message: "Event not found" });
+    }
+
     res.json({ message: "Event updated successfully" });
   } catch (err) {
     console.error(err);
@@ -93,13 +113,17 @@ router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
   }
 });
 
-router.delete("/:id", requireAuth, requireRole("admin"), async (req, res) => {
+router.delete("/:id", requireAuth, requireRole("admin"), validate(idSchema, "params"), async (req, res) => {
   const { id } = req.params;
 
   try {
     const pool = await getPool();
-    await pool.request().input("id", sql.Int, id)
+    const result = await pool.request().input("id", sql.Int, id)
       .query("DELETE FROM events WHERE id = @id");
+
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ message: "Event not found" });
+    }
 
     res.json({ message: "Event deleted successfully" });
   } catch (err) {

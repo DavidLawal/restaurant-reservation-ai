@@ -1,8 +1,19 @@
 import express from "express";
 import { sql, getPool } from "../config/db.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { z } from "zod";
+import { validate } from "../middleware/validate.js";
+import { idSchema } from "../validation/common.js";
 
 const router = express.Router();
+
+const menuItemSchema = z.object({
+  name: z.string({ error: "Name is required" }).trim().min(1, "Name is required").max(100, "Name must be 100 characters or less"),
+  description: z.string().optional(),
+  price: z.number({ error: "Price must be a number"}).positive("Price must be more than 0").multipleOf(0.01, "Price can only have 2 decimal places"),
+  category: z.string().max(50, "Category must be 50 characters or less").optional(),
+  available: z.boolean().optional(),
+});
 
 router.get("/", async (req, res) => {
   try {
@@ -18,7 +29,7 @@ router.get("/", async (req, res) => {
 });
 
 
-router.post("/", requireAuth, requireRole("admin"), async (req, res) => {
+router.post("/", requireAuth, requireRole("admin"), validate(menuItemSchema), async (req, res) => {
   const { name, description, price, category, available } = req.body;
 
   try {
@@ -42,13 +53,13 @@ router.post("/", requireAuth, requireRole("admin"), async (req, res) => {
   }
 });
 
-router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
+router.patch("/:id", requireAuth, requireRole("admin"), validate(idSchema, "params"), validate(menuItemSchema), async (req, res) => {
   const { id } = req.params;
   const { name, description, price, category, available } = req.body;
 
   try {
     const pool = await getPool();
-    await pool
+    const result = await pool
       .request()
       .input("id", sql.Int, id)
       .input("name", sql.VarChar(100), name)
@@ -66,6 +77,10 @@ router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
          WHERE id = @id`
       );
 
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ message: "Menu item not found" });
+    }
+
     res.json({ message: "Menu item updated" });
   } catch (err) {
     console.error(err);
@@ -73,14 +88,19 @@ router.patch("/:id", requireAuth, requireRole("admin"), async (req, res) => {
   }
 });
 
-router.delete("/:id", requireAuth, requireRole("admin"), async (req, res) => {
+router.delete("/:id", requireAuth, requireRole("admin"), validate(idSchema, "params"), async (req, res) => {
   const { id } = req.params;
 
   try {
     const pool = await getPool();
-    await pool.request().input("id", sql.Int, id).query(
+    const result = await pool.request().input("id", sql.Int, id).query(
       "DELETE FROM menu_items WHERE id = @id"
     );
+
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ message: "Menu item not found" });
+    }
+
     res.json({ message: "Menu item deleted" });
   } catch (err) {
     console.error(err);

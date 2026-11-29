@@ -31,8 +31,13 @@ const AIAssistant = ({ onBooked }) => {
     const text = input.trim();
     if (!text || isLoading) return;
 
-    // Earlier turns (without the greeting) so the assistant remembers the conversation
-    const history = messages.slice(1).map((m) => ({ role: m.role, content: m.text }));
+    // Earlier turns (without the greeting or error notes) so the assistant remembers the
+    // conversation; the server accepts the last 20 turns at most
+    const history = messages
+      .slice(1)
+      .filter((m) => !m.error)
+      .slice(-20)
+      .map((m) => ({ role: m.role, content: m.text }));
 
     setMessages((prev) => [...prev, { role: 'user', text }]);
     setInput('');

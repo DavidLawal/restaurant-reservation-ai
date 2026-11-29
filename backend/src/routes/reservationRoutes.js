@@ -3,7 +3,8 @@ import { sql, getPool } from "../config/db.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { z } from "zod";
 import { validate } from "../middleware/validate.js";
-import { idSchema, onlyWhenFieldsValid } from "../validation/common.js";
+import { idSchema } from "../validation/common.js";
+import { reservationSchema, createReservation, SlotFullError } from "../services/reservations.js";
 
 const router = express.Router();
 
@@ -14,30 +15,6 @@ const reservationStatusSchema = z.object({
     error: `Status must be one of: ${RESERVATION_STATUSES.join(", ")}`,
   }),
 });
-
-const OPENING_TIME = "10:00";
-const LAST_BOOKING_TIME = "21:00";
-
-const reservationSchema = z
-  .object({
-    date: z.iso.date({ error: "Please enter a valid date (YYYY-MM-DD)" }),
-    time: z.iso.time({ precision: -1, error: "Please enter a valid time (HH:MM)" }),
-    party_size: z
-      .number({ error: "Party size must be a number" })
-      .int("Party size must be a whole number")
-      .min(1, "Party size must be at least 1")
-      .max(10, "For groups larger than 10, please call the restaurant"),
-  })
-  .refine((data) => new Date(`${data.date}T${data.time}`) > new Date(), {
-    message: "Reservation must be in the future",
-    path: ["date"],
-    ...onlyWhenFieldsValid,
-  })
-  .refine((data) => data.time >= OPENING_TIME && data.time <= LAST_BOOKING_TIME, {
-    message: `Reservations are available from ${OPENING_TIME} to ${LAST_BOOKING_TIME}`,
-    path: ["time"],
-    ...onlyWhenFieldsValid,
-  });
 
 router.get("/", requireAuth, async (req, res) => {
   try {
@@ -68,45 +45,13 @@ router.get("/", requireAuth, async (req, res) => {
 
 
 router.post("/", requireAuth, validate(reservationSchema), async (req, res) => {
-  const { date, time, party_size } = req.body;
-
   try {
-    const pool = await getPool();
-
-    const countResult = await pool
-      .request()
-      .input("date", sql.VarChar(10), date)
-      .input("time", sql.VarChar(5), time)
-      .query(
-        `SELECT COUNT(*) AS count
-         FROM reservations
-         WHERE date = @date AND time = @time
-           AND status <> 'cancelled'`
-      );
-
-    const count = countResult.recordset[0].count;
-    const MAX_RES_PER_SLOT = 10;
-
-    if (count >= MAX_RES_PER_SLOT) {
-      return res
-        .status(400)
-        .json({ message: "Time slot fully booked" });
-    }
-
-    const insertResult = await pool
-      .request()
-      .input("user_id", sql.Int, req.user.id)
-      .input("date", sql.VarChar(10), date)
-      .input("time", sql.VarChar(5), time)
-      .input("party_size", sql.Int, party_size)
-      .query(
-        `INSERT INTO reservations (user_id, date, time, party_size, status)
-         OUTPUT INSERTED.id
-         VALUES (@user_id, @date, @time, @party_size, 'pending')`
-      );
-
-    res.json({ message: "Reservation created", reservationId: insertResult.recordset[0].id });
+    const reservation = await createReservation(req.user.id, req.body);
+    res.json({ message: "Reservation created", reservationId: reservation.id });
   } catch (err) {
+    if (err instanceof SlotFullError) {
+      return res.status(409).json({ message: "Time slot fully booked" });
+    }
     console.error(err);
     res.status(500).json({ message: "Server error" });
   }

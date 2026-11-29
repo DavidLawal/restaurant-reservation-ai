@@ -1,134 +1,160 @@
-import React, { useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { useLocalStorage } from '../hooks/useLocalStorage';
-import MockAIAssistant from '../components/AIAssistant/AIAssistant';
+import { useAuth } from '../auth/AuthContext';
+import { api, errorText, formatMoney } from '../api';
+import AIAssistant from '../components/AIAssistant/AIAssistant';
 import { MenuSection, ShoppingCart, ReservationForm } from '../components/CustomerPortal';
-import { menuData } from '../data/menuData';
+
+const LoginPrompt = ({ what }) => (
+  <div className="alert alert-info">
+    <Link to="/login" state={{ from: '/customer' }}>Log in</Link> to {what}.
+  </div>
+);
 
 const Customer = () => {
+  const { user } = useAuth();
+  const location = useLocation();
+  const [activeTab, setActiveTab] = useState(location.state?.tab || 'menu');
+
+  const [menu, setMenu] = useState([]);
+  const [menuError, setMenuError] = useState('');
   const [cart, setCart] = useLocalStorage('cart', []);
-  const [reservations, setReservations] = useLocalStorage('reservations', []);
-  const [orders, setOrders] = useLocalStorage('orders', []);
-  const [activeTab, setActiveTab] = useState('menu');
-  const [filters, setFilters] = useState({
-    category: 'all',
-    dietary: 'all',
-    search: ''
-  });
+  const [orders, setOrders] = useState([]);
+  const [reservations, setReservations] = useState([]);
+  const [filters, setFilters] = useState({ category: 'all', search: '' });
+
+  useEffect(() => {
+    api.get('/menu').then(setMenu).catch((err) => setMenuError(errorText(err)));
+  }, []);
+
+  // Drop cart items that are no longer on the menu, and keep prices up to date
+  useEffect(() => {
+    if (menu.length === 0) return;
+    setCart((prev) =>
+      prev
+        .map((item) => {
+          const current = menu.find((m) => m.id === item.id);
+          return current ? { ...current, quantity: item.quantity } : null;
+        })
+        .filter(Boolean)
+    );
+  }, [menu, setCart]);
+
+  const loadMyData = useCallback(() => {
+    if (!user) {
+      setOrders([]);
+      setReservations([]);
+      return;
+    }
+    api.get('/orders').then(setOrders).catch(() => setOrders([]));
+    api.get('/reservations').then(setReservations).catch(() => setReservations([]));
+  }, [user]);
+
+  useEffect(loadMyData, [loadMyData]);
+
+  const categories = useMemo(() => {
+    // Build the filter from the real data, treating "Main" and "main" as the same
+    const byKey = new Map();
+    for (const item of menu) {
+      if (item.category) byKey.set(item.category.toLowerCase(), item.category);
+    }
+    return [...byKey.entries()].map(([value, label]) => ({ value, label }));
+  }, [menu]);
 
   const filteredMenu = useMemo(() => {
-    return menuData.filter(item => {
-      const categoryMatch = filters.category === 'all' || item.category === filters.category;
-      const dietaryMatch = filters.dietary === 'all' || item.dietary.includes(filters.dietary);
-      const searchMatch = item.name.toLowerCase().includes(filters.search.toLowerCase()) ||
-                         item.description.toLowerCase().includes(filters.search.toLowerCase());
-      
-      return categoryMatch && dietaryMatch && searchMatch;
+    const search = filters.search.trim().toLowerCase();
+    return menu.filter((item) => {
+      const categoryMatch = filters.category === 'all' || item.category?.toLowerCase() === filters.category;
+      const searchMatch = !search ||
+        item.name.toLowerCase().includes(search) ||
+        (item.description || '').toLowerCase().includes(search);
+      return categoryMatch && searchMatch;
     });
-  }, [filters]);
+  }, [menu, filters]);
 
   const addToCart = (item) => {
-    setCart(prev => {
-      const existing = prev.find(cartItem => cartItem.id === item.id);
+    setCart((prev) => {
+      const existing = prev.find((cartItem) => cartItem.id === item.id);
       if (existing) {
-        return prev.map(cartItem =>
-          cartItem.id === item.id
-            ? { ...cartItem, quantity: cartItem.quantity + 1 }
-            : cartItem
+        return prev.map((cartItem) =>
+          cartItem.id === item.id ? { ...cartItem, quantity: Math.min(cartItem.quantity + 1, 20) } : cartItem
         );
       }
       return [...prev, { ...item, quantity: 1 }];
     });
   };
 
+  const removeFromCart = (itemId) => setCart((prev) => prev.filter((item) => item.id !== itemId));
+
   const updateQuantity = (itemId, newQuantity) => {
-    if (newQuantity < 1) {
-      removeFromCart(itemId);
-      return;
-    }
-    setCart(prev =>
-      prev.map(item =>
-        item.id === itemId ? { ...item, quantity: newQuantity } : item
-      )
+    if (newQuantity < 1) return removeFromCart(itemId);
+    setCart((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, quantity: Math.min(newQuantity, 20) } : item))
     );
   };
 
-  const removeFromCart = (itemId) => {
-    setCart(prev => prev.filter(item => item.id !== itemId));
-  };
-
-  const handleCheckout = (orderData) => {
-    const order = {
-      id: Date.now(),
-      ...orderData,
-      orderNumber: `ORD-${Date.now()}`,
-      estimatedTime: orderData.orderType === 'delivery' ? '30-45 minutes' : '15-20 minutes'
-    };
-    
-    setOrders(prev => [...prev, order]);
+  const handleCheckout = async () => {
+    const result = await api.post('/orders', {
+      items: cart.map((item) => ({ menu_item_id: item.id, quantity: item.quantity })),
+    });
     setCart([]);
+    loadMyData();
     setActiveTab('orders');
-    
-    alert(`Order placed successfully! Your order number is ${order.orderNumber}. ${order.orderType === 'delivery' ? 'Estimated delivery time: 30-45 minutes.' : 'Ready for pickup in 15-20 minutes.'}`);
+    return result;
   };
 
-  const handleReservation = (reservation) => {
-    setReservations(prev => [...prev, reservation]);
+  const handleReservation = async (reservation) => {
+    const result = await api.post('/reservations', reservation);
+    loadMyData();
+    return result;
   };
 
-  const handleFilterChange = (filterType, value) => {
-    setFilters(prev => ({ ...prev, [filterType]: value }));
-  };
+  const cartCount = cart.reduce((n, item) => n + item.quantity, 0);
 
   return (
     <div className="customer-portal">
       <div className="container">
         <h2>Customer Portal</h2>
-        
+
         <div className="customer-layout">
           <div className="ai-sidebar">
-            <MockAIAssistant />
+            <AIAssistant onBooked={loadMyData} />
           </div>
 
           <div className="main-content">
             <div className="tabs">
-              <button 
-                className={activeTab === 'menu' ? 'tab active' : 'tab'}
-                onClick={() => setActiveTab('menu')}
-              >
+              <button className={activeTab === 'menu' ? 'tab active' : 'tab'} onClick={() => setActiveTab('menu')}>
                 Menu
               </button>
-              <button 
-                className={activeTab === 'cart' ? 'tab active' : 'tab'}
-                onClick={() => setActiveTab('cart')}
-              >
-                Cart ({cart.length})
+              <button className={activeTab === 'cart' ? 'tab active' : 'tab'} onClick={() => setActiveTab('cart')}>
+                Cart ({cartCount})
               </button>
-              <button 
-                className={activeTab === 'orders' ? 'tab active' : 'tab'}
-                onClick={() => setActiveTab('orders')}
-              >
-                My Orders ({orders.length})
+              <button className={activeTab === 'orders' ? 'tab active' : 'tab'} onClick={() => setActiveTab('orders')}>
+                My Orders{user ? ` (${orders.length})` : ''}
               </button>
-              <button 
-                className={activeTab === 'reservations' ? 'tab active' : 'tab'}
-                onClick={() => setActiveTab('reservations')}
-              >
+              <button className={activeTab === 'reservations' ? 'tab active' : 'tab'} onClick={() => setActiveTab('reservations')}>
                 Reservations
               </button>
             </div>
 
             {activeTab === 'menu' && (
-              <MenuSection 
-                menuItems={filteredMenu}
-                filters={filters}
-                onFilterChange={handleFilterChange}
-                onAddToCart={addToCart}
-              />
+              <>
+                {menuError && <div className="alert alert-error">Couldn't load the menu: {menuError}</div>}
+                <MenuSection
+                  menuItems={filteredMenu}
+                  categories={categories}
+                  filters={filters}
+                  onFilterChange={(type, value) => setFilters((prev) => ({ ...prev, [type]: value }))}
+                  onAddToCart={addToCart}
+                />
+              </>
             )}
 
             {activeTab === 'cart' && (
-              <ShoppingCart 
+              <ShoppingCart
                 cart={cart}
+                canCheckout={Boolean(user)}
                 onUpdateQuantity={updateQuantity}
                 onRemoveFromCart={removeFromCart}
                 onCheckout={handleCheckout}
@@ -138,27 +164,22 @@ const Customer = () => {
             {activeTab === 'orders' && (
               <div className="orders-section">
                 <h3>My Orders</h3>
-                {orders.length === 0 ? (
+                {!user ? (
+                  <LoginPrompt what="see your orders" />
+                ) : orders.length === 0 ? (
                   <p>No orders yet</p>
                 ) : (
                   <div className="orders-list">
-                    {orders.map(order => (
+                    {orders.map((order) => (
                       <div key={order.id} className="order-card">
                         <div className="order-header">
-                          <h4>Order #{order.orderNumber}</h4>
-                          <span className={`order-type ${order.orderType}`}>
-                            {order.orderType.toUpperCase()}
-                          </span>
+                          <h4>Order #{order.id}</h4>
+                          <span className={`status ${order.status}`}>{order.status}</span>
                         </div>
                         <div className="order-details">
-                          <p><strong>Status:</strong> {order.status}</p>
-                          <p><strong>Type:</strong> {order.orderType}</p>
-                          {order.deliveryAddress && (
-                            <p><strong>Delivery to:</strong> {order.deliveryAddress}</p>
-                          )}
-                          <p><strong>Estimated Time:</strong> {order.estimatedTime}</p>
-                          <p><strong>Total:</strong> ${order.total.toFixed(2)}</p>
-                          <p><strong>Items:</strong> {order.items.map(item => `${item.name} (x${item.quantity})`).join(', ')}</p>
+                          <p><strong>Placed:</strong> {new Date(order.created_at).toLocaleString()}</p>
+                          <p><strong>Items:</strong> {order.items.map((i) => `${i.name} (x${i.quantity})`).join(', ')}</p>
+                          <p><strong>Total:</strong> {formatMoney(order.total_price)}</p>
                         </div>
                       </div>
                     ))}
@@ -168,10 +189,9 @@ const Customer = () => {
             )}
 
             {activeTab === 'reservations' && (
-              <ReservationForm 
-                reservations={reservations}
-                onSubmit={handleReservation}
-              />
+              user
+                ? <ReservationForm reservations={reservations} onSubmit={handleReservation} />
+                : <div className="orders-section"><LoginPrompt what="book a table" /></div>
             )}
           </div>
         </div>

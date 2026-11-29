@@ -1,94 +1,133 @@
-import React, { useState } from 'react';
-import { useLocalStorage } from '../hooks/useLocalStorage';
-import { menuData as initialMenuData } from '../data/menuData';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, errorText, formatMoney } from '../api';
+
+const ORDER_STATUSES = ['pending', 'preparing', 'ready', 'delivered', 'cancelled'];
+const RESERVATION_STATUSES = ['pending', 'confirmed', 'seated', 'completed', 'cancelled'];
+const EMPTY_ITEM = { name: '', category: '', price: '', description: '', available: true };
+
+const sameLocalDay = (a, b) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const Admin = () => {
-  const [menuItems, setMenuItems] = useLocalStorage('adminMenu', initialMenuData);
-  const [orders, setOrders] = useLocalStorage('orders', []);
-  const [reservations, setReservations] = useLocalStorage('reservations', []);
+  const [menuItems, setMenuItems] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [reservations, setReservations] = useState([]);
   const [activeTab, setActiveTab] = useState('menu');
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [editingItem, setEditingItem] = useState(null);
+  const [notice, setNotice] = useState(null); // { type: 'error' | 'success', text }
 
-  const [newItem, setNewItem] = useState({
-    name: '',
-    category: 'starters',
-    price: '',
-    ingredients: '',
-    description: '',
-    dietary: []
-  });
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(EMPTY_ITEM);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const stats = {
-    totalOrders: orders.length,
-    todayOrders: orders.filter(order => order.date === new Date().toISOString().split('T')[0]).length,
-    totalRevenue: orders.reduce((total, order) => total + order.total, 0),
-    popularItem: menuItems.length > 0 ? 
-      menuItems.reduce((prev, current) => 
-        (orders.flatMap(o => o.items).filter(i => i.id === prev.id).length > 
-         orders.flatMap(o => o.items).filter(i => i.id === current.id).length) ? prev : current
-      ).name : 'No data'
-  };
+  const loadAll = useCallback(async () => {
+    try {
+      const [m, o, r] = await Promise.all([api.get('/menu/all'), api.get('/orders'), api.get('/reservations')]);
+      setMenuItems(m);
+      setOrders(o);
+      setReservations(r);
+    } catch (err) {
+      setNotice({ type: 'error', text: `Couldn't load dashboard data: ${errorText(err)}` });
+    }
+  }, []);
 
-  const handleAddItem = (e) => {
-    e.preventDefault();
-    const item = {
-      id: editingItem ? editingItem.id : Date.now(),
-      name: newItem.name,
-      category: newItem.category,
-      price: parseFloat(newItem.price),
-      ingredients: newItem.ingredients.split(',').map(i => i.trim()),
-      description: newItem.description,
-      dietary: newItem.dietary
+  useEffect(() => { loadAll(); }, [loadAll]);
+
+  const stats = useMemo(() => {
+    const today = new Date();
+    const counted = orders.filter((o) => o.status !== 'cancelled');
+    const qtyByItem = new Map();
+    for (const order of counted) {
+      for (const line of order.items) {
+        qtyByItem.set(line.name, (qtyByItem.get(line.name) || 0) + line.quantity);
+      }
+    }
+    const popular = [...qtyByItem.entries()].sort((a, b) => b[1] - a[1])[0];
+    return {
+      todayOrders: orders.filter((o) => sameLocalDay(new Date(o.created_at), today)).length,
+      totalRevenue: counted.reduce((sum, o) => sum + Number(o.total_price), 0),
+      totalOrders: orders.length,
+      popularItem: popular ? popular[0] : 'No data',
     };
+  }, [orders]);
 
-    if (editingItem) {
-      setMenuItems(prev => prev.map(i => i.id === editingItem.id ? item : i));
+  const categories = useMemo(
+    () => [...new Set(menuItems.map((i) => i.category).filter(Boolean))],
+    [menuItems]
+  );
+
+  const openForm = (item) => {
+    setFormError('');
+    if (item) {
+      setEditingId(item.id);
+      setForm({
+        name: item.name,
+        category: item.category || '',
+        price: String(item.price),
+        description: item.description || '',
+        available: Boolean(item.available),
+      });
     } else {
-      setMenuItems(prev => [...prev, item]);
+      setEditingId(null);
+      setForm(EMPTY_ITEM);
     }
-
-    setNewItem({
-      name: '',
-      category: 'starters',
-      price: '',
-      ingredients: '',
-      description: '',
-      dietary: []
-    });
-    setShowAddForm(false);
-    setEditingItem(null);
+    setShowForm(true);
   };
 
-  const handleEditItem = (item) => {
-    setEditingItem(item);
-    setNewItem({
-      name: item.name,
-      category: item.category,
-      price: item.price.toString(),
-      ingredients: item.ingredients.join(', '),
-      description: item.description,
-      dietary: item.dietary
-    });
-    setShowAddForm(true);
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
+    setForm(EMPTY_ITEM);
   };
 
-  const handleDeleteItem = (itemId) => {
-    if (confirm('Are you sure you want to delete this item?')) {
-      setMenuItems(prev => prev.filter(item => item.id !== itemId));
+  const handleSave = async (e) => {
+    e.preventDefault();
+    setFormError('');
+    setSaving(true);
+    const body = {
+      name: form.name,
+      price: Number(form.price), // inputs give text; the backend wants a number
+      available: form.available,
+      ...(form.category.trim() && { category: form.category.trim() }),
+      ...(form.description.trim() && { description: form.description.trim() }),
+    };
+    try {
+      if (editingId) {
+        await api.patch(`/menu/${editingId}`, body);
+      } else {
+        await api.post('/menu', body);
+      }
+      closeForm();
+      setNotice({ type: 'success', text: `"${body.name}" saved.` });
+      loadAll();
+    } catch (err) {
+      setFormError(errorText(err));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const updateOrderStatus = (orderId, newStatus) => {
-    setOrders(prev => prev.map(order =>
-      order.id === orderId ? { ...order, status: newStatus } : order
-    ));
+  const handleDelete = async (item) => {
+    if (!window.confirm(`Delete "${item.name}"? This can't be undone.`)) return;
+    try {
+      await api.delete(`/menu/${item.id}`);
+      setNotice({ type: 'success', text: `"${item.name}" deleted.` });
+      loadAll();
+    } catch (err) {
+      setNotice({ type: 'error', text: errorText(err) });
+    }
   };
 
-  const updateReservationStatus = (reservationId, newStatus) => {
-    setReservations(prev => prev.map(reservation =>
-      reservation.id === reservationId ? { ...reservation, status: newStatus } : reservation
-    ));
+  const updateStatus = async (kind, id, status) => {
+    try {
+      await api.patch(`/${kind}/${id}`, { status });
+      loadAll();
+    } catch (err) {
+      setNotice({ type: 'error', text: errorText(err) });
+    }
   };
 
   return (
@@ -96,157 +135,74 @@ const Admin = () => {
       <div className="container">
         <h2>Admin Dashboard</h2>
 
-        {/* Stats Overview */}
+        {notice && (
+          <div className={`alert alert-${notice.type}`}>
+            {notice.text}
+            <button type="button" className="alert-close" onClick={() => setNotice(null)} aria-label="Dismiss">×</button>
+          </div>
+        )}
+
         <div className="stats-grid">
-          <div className="stat-card">
-            <h3>Today's Orders</h3>
-            <p className="stat-number">{stats.todayOrders}</p>
-          </div>
-          <div className="stat-card">
-            <h3>Total Revenue</h3>
-            <p className="stat-number">${stats.totalRevenue.toFixed(2)}</p>
-          </div>
-          <div className="stat-card">
-            <h3>Total Orders</h3>
-            <p className="stat-number">{stats.totalOrders}</p>
-          </div>
-          <div className="stat-card">
-            <h3>Popular Item</h3>
-            <p className="stat-number">{stats.popularItem}</p>
-          </div>
+          <div className="stat-card"><h3>Today's Orders</h3><p className="stat-number">{stats.todayOrders}</p></div>
+          <div className="stat-card"><h3>Total Revenue</h3><p className="stat-number">{formatMoney(stats.totalRevenue)}</p></div>
+          <div className="stat-card"><h3>Total Orders</h3><p className="stat-number">{stats.totalOrders}</p></div>
+          <div className="stat-card"><h3>Popular Item</h3><p className="stat-number">{stats.popularItem}</p></div>
         </div>
 
-        {/* Navigation Tabs */}
         <div className="tabs">
-          <button 
-            className={activeTab === 'menu' ? 'tab active' : 'tab'}
-            onClick={() => setActiveTab('menu')}
-          >
-            Menu Management
-          </button>
-          <button 
-            className={activeTab === 'orders' ? 'tab active' : 'tab'}
-            onClick={() => setActiveTab('orders')}
-          >
-            Order Management
-          </button>
-          <button 
-            className={activeTab === 'reservations' ? 'tab active' : 'tab'}
-            onClick={() => setActiveTab('reservations')}
-          >
-            Reservation Management
-          </button>
+          <button className={activeTab === 'menu' ? 'tab active' : 'tab'} onClick={() => setActiveTab('menu')}>Menu Management</button>
+          <button className={activeTab === 'orders' ? 'tab active' : 'tab'} onClick={() => setActiveTab('orders')}>Order Management ({orders.length})</button>
+          <button className={activeTab === 'reservations' ? 'tab active' : 'tab'} onClick={() => setActiveTab('reservations')}>Reservation Management ({reservations.length})</button>
         </div>
 
-        {/* Menu Management */}
         {activeTab === 'menu' && (
           <div className="admin-section">
             <div className="section-header">
               <h3>Menu Items</h3>
-              <button 
-                onClick={() => setShowAddForm(true)}
-                className="btn btn-primary"
-              >
-                Add New Item
-              </button>
+              <button onClick={() => openForm(null)} className="btn btn-primary">Add New Item</button>
             </div>
 
-            {showAddForm && (
-              <div className="modal-overlay">
+            {showForm && (
+              <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="menu-form-title">
                 <div className="modal">
-                  <h4>{editingItem ? 'Edit' : 'Add'} Menu Item</h4>
-                  <form onSubmit={handleAddItem}>
+                  <h4 id="menu-form-title">{editingId ? 'Edit' : 'Add'} Menu Item</h4>
+                  {formError && <div className="alert alert-error">{formError}</div>}
+                  <form onSubmit={handleSave}>
                     <div className="form-group">
-                      <label>Name:</label>
-                      <input
-                        type="text"
-                        value={newItem.name}
-                        onChange={(e) => setNewItem(prev => ({ ...prev, name: e.target.value }))}
-                        required
-                      />
+                      <label htmlFor="item-name">Name</label>
+                      <input id="item-name" type="text" maxLength={100} value={form.name}
+                        onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required />
                     </div>
                     <div className="form-group">
-                      <label>Category:</label>
-                      <select
-                        value={newItem.category}
-                        onChange={(e) => setNewItem(prev => ({ ...prev, category: e.target.value }))}
-                      >
-                        <option value="starters">Starters</option>
-                        <option value="mains">Main Courses</option>
-                        <option value="desserts">Desserts</option>
-                        <option value="beverages">Beverages</option>
-                      </select>
+                      <label htmlFor="item-category">Category</label>
+                      <input id="item-category" type="text" list="category-options" maxLength={50} value={form.category}
+                        onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} />
+                      <datalist id="category-options">
+                        {categories.map((c) => <option key={c} value={c} />)}
+                      </datalist>
                     </div>
                     <div className="form-group">
-                      <label>Price:</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={newItem.price}
-                        onChange={(e) => setNewItem(prev => ({ ...prev, price: e.target.value }))}
-                        required
-                      />
+                      <label htmlFor="item-price">Price</label>
+                      <input id="item-price" type="number" step="0.01" min="0.01" value={form.price}
+                        onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))} required />
                     </div>
                     <div className="form-group">
-                      <label>Ingredients (comma separated):</label>
-                      <input
-                        type="text"
-                        value={newItem.ingredients}
-                        onChange={(e) => setNewItem(prev => ({ ...prev, ingredients: e.target.value }))}
-                        required
-                      />
+                      <label htmlFor="item-description">Description</label>
+                      <textarea id="item-description" value={form.description}
+                        onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} />
                     </div>
-                    <div className="form-group">
-                      <label>Description:</label>
-                      <textarea
-                        value={newItem.description}
-                        onChange={(e) => setNewItem(prev => ({ ...prev, description: e.target.value }))}
-                        required
-                      />
-                    </div>
-                    <div className="form-group">
-                      <label>Dietary:</label>
-                      <div>
-                        {['vegetarian', 'vegan', 'gluten-free'].map(diet => (
-                          <label key={diet}>
-                            <input
-                              type="checkbox"
-                              checked={newItem.dietary.includes(diet)}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setNewItem(prev => ({ ...prev, dietary: [...prev.dietary, diet] }));
-                                } else {
-                                  setNewItem(prev => ({ ...prev, dietary: prev.dietary.filter(d => d !== diet) }));
-                                }
-                              }}
-                            />
-                            {diet}
-                          </label>
-                        ))}
-                      </div>
+                    <div className="form-group checkbox-row">
+                      <label>
+                        <input type="checkbox" checked={form.available}
+                          onChange={(e) => setForm((p) => ({ ...p, available: e.target.checked }))} />
+                        {' '}Show on the customer menu
+                      </label>
                     </div>
                     <div className="form-actions">
-                      <button type="submit" className="btn btn-primary">
-                        {editingItem ? 'Update' : 'Add'} Item
+                      <button type="submit" className="btn btn-primary" disabled={saving}>
+                        {saving ? 'Saving…' : editingId ? 'Update Item' : 'Add Item'}
                       </button>
-                      <button 
-                        type="button" 
-                        onClick={() => {
-                          setShowAddForm(false);
-                          setEditingItem(null);
-                          setNewItem({
-                            name: '',
-                            category: 'starters',
-                            price: '',
-                            ingredients: '',
-                            description: '',
-                            dietary: []
-                          });
-                        }}
-                        className="btn btn-secondary"
-                      >
-                        Cancel
-                      </button>
+                      <button type="button" onClick={closeForm} className="btn btn-secondary">Cancel</button>
                     </div>
                   </form>
                 </div>
@@ -254,31 +210,17 @@ const Admin = () => {
             )}
 
             <div className="menu-items-admin">
-              {menuItems.map(item => (
-                <div key={item.id} className="admin-menu-item">
+              {menuItems.length === 0 && <p>No menu items yet</p>}
+              {menuItems.map((item) => (
+                <div key={item.id} className={`admin-menu-item${item.available ? '' : ' unavailable'}`}>
                   <div className="item-info">
-                    <h4>{item.name}</h4>
-                    <p>${item.price.toFixed(2)} • {item.category}</p>
-                    <p>{item.description}</p>
-                    <div className="dietary-tags">
-                      {item.dietary.map(tag => (
-                        <span key={tag} className="dietary-tag">{tag}</span>
-                      ))}
-                    </div>
+                    <h4>{item.name} {!item.available && <span className="status cancelled">hidden</span>}</h4>
+                    <p>{formatMoney(item.price)}{item.category ? ` • ${item.category}` : ''}</p>
+                    {item.description && <p>{item.description}</p>}
                   </div>
                   <div className="item-actions">
-                    <button 
-                      onClick={() => handleEditItem(item)}
-                      className="btn btn-secondary"
-                    >
-                      Edit
-                    </button>
-                    <button 
-                      onClick={() => handleDeleteItem(item.id)}
-                      className="btn btn-danger"
-                    >
-                      Delete
-                    </button>
+                    <button onClick={() => openForm(item)} className="btn btn-secondary">Edit</button>
+                    <button onClick={() => handleDelete(item)} className="btn btn-danger">Delete</button>
                   </div>
                 </div>
               ))}
@@ -286,7 +228,6 @@ const Admin = () => {
           </div>
         )}
 
-        {/* Order Management */}
         {activeTab === 'orders' && (
           <div className="admin-section">
             <h3>Order Management</h3>
@@ -294,27 +235,22 @@ const Admin = () => {
               {orders.length === 0 ? (
                 <p>No orders yet</p>
               ) : (
-                orders.map(order => (
+                orders.map((order) => (
                   <div key={order.id} className="order-item">
                     <div className="order-header">
-                      <h4>Order #{order.id}</h4>
+                      <h4>Order #{order.id} — {order.customer_name}</h4>
                       <span className={`status ${order.status}`}>{order.status}</span>
                     </div>
                     <div className="order-details">
-                      <p><strong>Items:</strong> {order.items.map(i => i.name).join(', ')}</p>
-                      <p><strong>Total:</strong> ${order.total.toFixed(2)}</p>
-                      <p><strong>Date:</strong> {order.date}</p>
+                      <p><strong>Items:</strong> {order.items.map((i) => `${i.name} (x${i.quantity})`).join(', ')}</p>
+                      <p><strong>Total:</strong> {formatMoney(order.total_price)}</p>
+                      <p><strong>Placed:</strong> {new Date(order.created_at).toLocaleString()}</p>
                     </div>
                     <div className="order-actions">
-                      <select
-                        value={order.status}
-                        onChange={(e) => updateOrderStatus(order.id, e.target.value)}
-                      >
-                        <option value="pending">Pending</option>
-                        <option value="preparing">Preparing</option>
-                        <option value="ready">Ready</option>
-                        <option value="delivered">Delivered</option>
-                        <option value="cancelled">Cancelled</option>
+                      <label className="visually-hidden" htmlFor={`order-status-${order.id}`}>Status</label>
+                      <select id={`order-status-${order.id}`} value={order.status}
+                        onChange={(e) => updateStatus('orders', order.id, e.target.value)}>
+                        {ORDER_STATUSES.map((s) => <option key={s} value={s}>{capitalize(s)}</option>)}
                       </select>
                     </div>
                   </div>
@@ -324,7 +260,6 @@ const Admin = () => {
           </div>
         )}
 
-        {/* Reservation Management */}
         {activeTab === 'reservations' && (
           <div className="admin-section">
             <h3>Reservation Management</h3>
@@ -332,24 +267,18 @@ const Admin = () => {
               {reservations.length === 0 ? (
                 <p>No reservations yet</p>
               ) : (
-                reservations.map(reservation => (
-                  <div key={reservation.id} className="reservation-item">
+                reservations.map((r) => (
+                  <div key={r.id} className="reservation-item">
                     <div className="reservation-info">
-                      <h4>Reservation #{reservation.id}</h4>
-                      <p><strong>Date:</strong> {reservation.date}</p>
-                      <p><strong>Time:</strong> {reservation.time}</p>
-                      <p><strong>Guests:</strong> {reservation.guests}</p>
-                      <p><strong>Requests:</strong> {reservation.specialRequests || 'None'}</p>
+                      <h4>Reservation #{r.id} — {r.customer_name}</h4>
+                      <p><strong>Date:</strong> {r.date} at {r.time}</p>
+                      <p><strong>Guests:</strong> {r.party_size}</p>
                     </div>
                     <div className="reservation-actions">
-                      <select
-                        value={reservation.status}
-                        onChange={(e) => updateReservationStatus(reservation.id, e.target.value)}
-                      >
-                        <option value="confirmed">Confirmed</option>
-                        <option value="seated">Seated</option>
-                        <option value="completed">Completed</option>
-                        <option value="cancelled">Cancelled</option>
+                      <label className="visually-hidden" htmlFor={`res-status-${r.id}`}>Status</label>
+                      <select id={`res-status-${r.id}`} value={r.status}
+                        onChange={(e) => updateStatus('reservations', r.id, e.target.value)}>
+                        {RESERVATION_STATUSES.map((s) => <option key={s} value={s}>{capitalize(s)}</option>)}
                       </select>
                     </div>
                   </div>

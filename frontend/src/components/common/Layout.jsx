@@ -1,8 +1,17 @@
 import React from 'react';
-import { Outlet, Link, useLocation } from 'react-router-dom';
+import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../auth/AuthContext';
+
+const navClass = ({ isActive }) => (isActive ? 'nav-link active' : 'nav-link');
 
 const Layout = () => {
-  const location = useLocation();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/');
+  };
 
   return (
     <div className="app">
@@ -10,28 +19,23 @@ const Layout = () => {
         <div className="container">
           <h1>🍽️ Fine Dining Restaurant</h1>
           <nav className="nav">
-            <Link 
-              to="/" 
-              className={location.pathname === '/' ? 'nav-link active' : 'nav-link'}
-            >
-              Home
-            </Link>
-            <Link 
-              to="/customer" 
-              className={location.pathname === '/customer' ? 'nav-link active' : 'nav-link'}
-            >
-              Customer Portal
-            </Link>
-            <Link 
-              to="/admin" 
-              className={location.pathname === '/admin' ? 'nav-link active' : 'nav-link'}
-            >
-              Admin Dashboard
-            </Link>
+            <NavLink to="/" end className={navClass}>Home</NavLink>
+            <NavLink to="/customer" className={navClass}>Customer Portal</NavLink>
+            {user?.role === 'admin' && (
+              <NavLink to="/admin" className={navClass}>Admin Dashboard</NavLink>
+            )}
+            {user ? (
+              <>
+                <span className="nav-user">Hi, {user.name}</span>
+                <button type="button" className="nav-link nav-button" onClick={handleLogout}>Log out</button>
+              </>
+            ) : (
+              <NavLink to="/login" className={navClass}>Log in</NavLink>
+            )}
           </nav>
         </div>
       </header>
-      
+
       <main className="main">
         <Outlet />
       </main>

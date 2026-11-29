@@ -29,12 +29,26 @@ router.get("/", async (req, res) => {
 });
 
 
+// Admin view: every item, including ones hidden from customers
+router.get("/all", requireAuth, requireRole("admin"), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool
+      .request()
+      .query("SELECT * FROM menu_items ORDER BY category, name");
+    res.json(result.recordset);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
 router.post("/", requireAuth, requireRole("admin"), validate(menuItemSchema), async (req, res) => {
   const { name, description, price, category, available } = req.body;
 
   try {
     const pool = await getPool();
-    await pool
+    const result = await pool
       .request()
       .input("name", sql.VarChar(100), name)
       .input("description", sql.Text, description || null)
@@ -43,10 +57,11 @@ router.post("/", requireAuth, requireRole("admin"), validate(menuItemSchema), as
       .input("available", sql.Bit, available !== false)
       .query(
         `INSERT INTO menu_items (name, description, price, category, available)
+         OUTPUT INSERTED.id
          VALUES (@name, @description, @price, @category, @available)`
       );
 
-    res.json({ message: "Menu item created" });
+    res.json({ message: "Menu item created", id: result.recordset[0].id });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Server error" });
@@ -103,6 +118,12 @@ router.delete("/:id", requireAuth, requireRole("admin"), validate(idSchema, "par
 
     res.json({ message: "Menu item deleted" });
   } catch (err) {
+    // 547 = SQL Server foreign key error: this dish is in past orders
+    if (err.number === 547) {
+      return res.status(409).json({
+        message: "This item is in past orders, so it can't be deleted. Mark it unavailable instead.",
+      });
+    }
     console.error(err);
     res.status(500).json({ message: "Server error" });
   }

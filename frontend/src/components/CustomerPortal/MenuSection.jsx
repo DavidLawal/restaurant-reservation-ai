@@ -1,30 +1,17 @@
 import React from 'react';
+import { formatMoney } from '../../api';
 
-const MenuSection = ({ menuItems, filters, onFilterChange, onAddToCart }) => {
+const MenuSection = ({ menuItems, categories, filters, onFilterChange, onAddToCart }) => {
   return (
     <div className="menu-section">
       <h2>Our Menu</h2>
-      
-      <div className="filters">
-        <select 
-          value={filters.category}
-          onChange={(e) => onFilterChange('category', e.target.value)}
-        >
-          <option value="all">All Categories</option>
-          <option value="starters">Starters</option>
-          <option value="mains">Main Courses</option>
-          <option value="desserts">Desserts</option>
-          <option value="beverages">Beverages</option>
-        </select>
 
-        <select 
-          value={filters.dietary}
-          onChange={(e) => onFilterChange('dietary', e.target.value)}
-        >
-          <option value="all">All Dietary</option>
-          <option value="vegetarian">Vegetarian</option>
-          <option value="vegan">Vegan</option>
-          <option value="gluten-free">Gluten Free</option>
+      <div className="filters">
+        <select value={filters.category} onChange={(e) => onFilterChange('category', e.target.value)}>
+          <option value="all">All Categories</option>
+          {categories.map((c) => (
+            <option key={c.value} value={c.value}>{c.label}</option>
+          ))}
         </select>
 
         <input
@@ -35,29 +22,23 @@ const MenuSection = ({ menuItems, filters, onFilterChange, onAddToCart }) => {
         />
       </div>
 
-      <div className="menu-grid">
-        {menuItems.map(item => (
-          <div key={item.id} className="menu-item">
-            <h4>{item.name}</h4>
-            <div className="price">${item.price.toFixed(2)}</div>
-            <p className="description">{item.description}</p>
-            <div className="ingredients">
-              {item.ingredients.join(', ')}
+      {menuItems.length === 0 ? (
+        <p className="muted">No dishes match.</p>
+      ) : (
+        <div className="menu-grid">
+          {menuItems.map((item) => (
+            <div key={item.id} className="menu-item">
+              <h4>{item.name}</h4>
+              <div className="price">{formatMoney(item.price)}</div>
+              {item.category && <span className="dietary-tag">{item.category}</span>}
+              {item.description && <p className="description">{item.description}</p>}
+              <button onClick={() => onAddToCart(item)} className="btn btn-primary">
+                Add to Cart
+              </button>
             </div>
-            <div className="dietary-tags">
-              {item.dietary.map(tag => (
-                <span key={tag} className="dietary-tag">{tag}</span>
-              ))}
-            </div>
-            <button 
-              onClick={() => onAddToCart(item)}
-              className="btn btn-primary"
-            >
-              Add to Cart
-            </button>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

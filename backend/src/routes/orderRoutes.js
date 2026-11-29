@@ -40,16 +40,34 @@ router.get("/", requireAuth, async (req, res) => {
   try {
     const pool = await getPool();
 
-    let query = "SELECT * FROM orders";
+    const isAdmin = req.user.role === "admin";
+    const where = isAdmin ? "" : "WHERE o.user_id = @userId";
+
+    // Two queries in one round trip: the orders, then every line of those orders
     const request = pool.request();
+    if (!isAdmin) request.input("userId", sql.Int, req.user.id);
 
-    if (req.user.role !== "admin") {
-      query += " WHERE user_id = @userId";
-      request.input("userId", sql.Int, req.user.id);
-    }
+    const result = await request.query(
+      `SELECT o.*, u.name AS customer_name
+       FROM orders o
+       JOIN users u ON u.id = o.user_id
+       ${where}
+       ORDER BY o.created_at DESC;
 
-    const result = await request.query(query);
-    res.json(result.recordset);
+       SELECT oi.*, mi.name
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       JOIN menu_items mi ON mi.id = oi.menu_item_id
+       ${where};`
+    );
+
+    const [orders, lines] = result.recordsets;
+    res.json(
+      orders.map((order) => ({
+        ...order,
+        items: lines.filter((line) => line.order_id === order.id),
+      }))
+    );
   } catch (err) {
     console.error("GET /orders error:", err);
     res.status(500).json({ message: "Server error" });

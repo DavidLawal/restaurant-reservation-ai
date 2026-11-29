@@ -1,140 +1,131 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../auth/AuthContext';
+import { api, errorText } from '../../api';
 
-const MockAIAssistant = () => {
-  const [messages, setMessages] = useState([
-    { type: 'bot', text: "Hello! I'm your restaurant assistant. I can help with menu recommendations, dietary information, and today's specials. What would you like to know?" }
-  ]);
+const GREETING = {
+  role: 'assistant',
+  text: "Hello! I'm your restaurant assistant. Ask me about the menu, our hours, or book a table.",
+};
+
+const AIAssistant = ({ onBooked }) => {
+  const { user } = useAuth();
+  const [messages, setMessages] = useState([GREETING]);
   const [input, setInput] = useState('');
-  const [recommendations, setRecommendations] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [recommendations, setRecommendations] = useState(null);
   const messagesEndRef = useRef(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [messages, isLoading]);
 
-  const mockResponses = {
-    'specials': "Today's specials include:\n• Chef's Special Pasta - $18\n• Grilled Salmon - $24\n• Seasonal Vegetable Medley - $16",
-    'vegetarian': "We have excellent vegetarian options:\n• Margherita Pizza - $16\n• Garden Fresh Salad - $12\n• Vegetable Stir Fry - $15\n• Pasta Primavera - $17",
-    'vegan': "Our vegan selections:\n• Vegan Burger - $14\n• Quinoa Salad - $13\n• Roasted Vegetable Plate - $16\n• Lentil Soup - $8",
-    'gluten': "Gluten-free options (marked with GF):\n• GF Pizza - $17\n• Grilled Chicken with Rice - $19\n• Fresh Fruit Plate - $10\n• All salads can be made gluten-free",
-    'recommend': "Based on popularity:\n1. Chef's Special Pasta\n2. Grilled Salmon\n3. Chocolate Lava Cake\n4. Craft Cocktails",
-    'default': "I can help with:\n• Menu recommendations\n• Dietary information\n• Today's specials\n• Reservation details\n\nWhat would you like to know?"
-  };
+  // Start a fresh conversation when a different person logs in
+  useEffect(() => {
+    setMessages([GREETING]);
+    setRecommendations(null);
+  }, [user?.id]);
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
+  const handleSend = async (e) => {
+    e?.preventDefault();
+    const text = input.trim();
+    if (!text || isLoading) return;
 
-    const userMessage = { type: 'user', text: input };
-    setMessages(prev => [...prev, userMessage]);
+    // Earlier turns (without the greeting) so the assistant remembers the conversation
+    const history = messages.slice(1).map((m) => ({ role: m.role, content: m.text }));
+
+    setMessages((prev) => [...prev, { role: 'user', text }]);
     setInput('');
     setIsLoading(true);
 
-    // This is to simulate API delay
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    const lowerInput = input.toLowerCase();
-    let response = mockResponses.default;
-
-    for (const [key, value] of Object.entries(mockResponses)) {
-      if (lowerInput.includes(key)) {
-        response = value;
-        break;
-      }
+    try {
+      const data = await api.post('/ai/chat', { message: text, history });
+      setMessages((prev) => [...prev, { role: 'assistant', text: data.reply }]);
+      if (data.bookedReservation) onBooked?.();
+    } catch (err) {
+      setMessages((prev) => [...prev, { role: 'assistant', text: `Sorry, something went wrong: ${errorText(err)}`, error: true }]);
+    } finally {
+      setIsLoading(false);
     }
-
-    if (lowerInput.includes('menu') || lowerInput.includes('food')) {
-      response = mockResponses.recommend;
-    }
-
-    const botMessage = { type: 'bot', text: response };
-    setMessages(prev => [...prev, botMessage]);
-    setIsLoading(false);
   };
 
   const handleGetRecommendations = async () => {
     setIsLoading(true);
-    
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    const mockRecs = [
-      "Based on popular items: Try our Chef's Special Pasta",
-      "Vegetarian recommendation: Mediterranean Salad with fresh ingredients",
-      "Today's special: Grilled Salmon with seasonal vegetables"
-    ];
-    
-    setRecommendations(mockRecs);
-    setIsLoading(false);
-  };
-
-  const handleKeyPress = (e) => {
-    if (e.key === 'Enter') {
-      handleSend();
+    try {
+      const data = await api.get('/ai/recommendations');
+      setRecommendations(data.basedOn);
+    } catch (err) {
+      setRecommendations([]);
+      console.error(err);
+    } finally {
+      setIsLoading(false);
     }
   };
 
   return (
     <div className="ai-assistant">
       <h3>🤖 AI Restaurant Assistant</h3>
-      
-      <div className="chat-container">
-        <div className="chat-messages">
-          {messages.map((message, index) => (
-            <div key={index} className={`message ${message.type}`}>
-              {message.text.split('\n').map((line, i) => (
-                <p key={i}>{line}</p>
-              ))}
-            </div>
-          ))}
-          {isLoading && (
-            <div className="message bot">
-              <div className="typing-indicator">AI is thinking...</div>
-            </div>
-          )}
-          <div ref={messagesEndRef} />
-        </div>
-        
-        <div className="chat-input">
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyPress={handleKeyPress}
-            placeholder="Ask about menu, dietary info, or specials..."
-            disabled={isLoading}
-          />
-          <button onClick={handleSend} disabled={isLoading}>
-            Send
-          </button>
-        </div>
-      </div>
 
-      <div className="recommendations-section">
-        <h4>Personalized Recommendations</h4>
-        <button 
-          onClick={handleGetRecommendations} 
-          className="btn btn-secondary"
-          disabled={isLoading}
-        >
-          Get Recommendations
-        </button>
-        
-        {recommendations.length > 0 && (
-          <div className="recommendations-list">
-            {recommendations.map((rec, index) => (
-              <div key={index} className="recommendation-item">
-                {rec}
-              </div>
-            ))}
+      {!user ? (
+        <div className="alert alert-info">
+          <Link to="/login" state={{ from: '/customer' }}>Log in</Link> to chat with the assistant.
+        </div>
+      ) : (
+        <>
+          <div className="chat-container">
+            <div className="chat-messages" aria-live="polite">
+              {messages.map((message, index) => (
+                <div key={index} className={`message ${message.role === 'user' ? 'user' : 'bot'}${message.error ? ' error' : ''}`}>
+                  {message.text.split('\n').map((line, i) => (
+                    <p key={i}>{line}</p>
+                  ))}
+                </div>
+              ))}
+              {isLoading && (
+                <div className="message bot">
+                  <div className="typing-indicator">Thinking…</div>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+
+            <form className="chat-input" onSubmit={handleSend}>
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="e.g. Is there a table for 4 on Friday at 7?"
+                maxLength={1000}
+                disabled={isLoading}
+                aria-label="Message the assistant"
+              />
+              <button type="submit" disabled={isLoading || !input.trim()}>Send</button>
+            </form>
           </div>
-        )}
-      </div>
+
+          <div className="recommendations-section">
+            <h4>Based on your past orders</h4>
+            <button onClick={handleGetRecommendations} className="btn btn-secondary" disabled={isLoading}>
+              Get Recommendations
+            </button>
+            {recommendations && (
+              recommendations.length === 0 ? (
+                <p className="muted">Order something first and we'll suggest favourites.</p>
+              ) : (
+                <div className="recommendations-list">
+                  {recommendations.map((item, index) => (
+                    <div key={`${item.id}-${index}`} className="recommendation-item">
+                      {item.name}{item.description ? ` — ${item.description}` : ''}
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };
 
-export default MockAIAssistant;
+export default AIAssistant;

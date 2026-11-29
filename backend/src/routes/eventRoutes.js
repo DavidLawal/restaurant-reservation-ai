@@ -3,7 +3,7 @@ import { sql, getPool } from "../config/db.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { z } from "zod";
 import { validate } from "../middleware/validate.js";
-import { idSchema } from "../validation/common.js";
+import { idSchema, onlyWhenFieldsValid } from "../validation/common.js";
 
 const eventSchema = z
    .object({
@@ -16,6 +16,7 @@ const eventSchema = z
     .refine((data) => data.available_seats <= data.capacity, {
         message: "Available seats can't be more than capacity",
         path: ["available_seats"],
+        ...onlyWhenFieldsValid,
    });
 
 const router = express.Router();

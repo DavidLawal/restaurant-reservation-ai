@@ -5,11 +5,12 @@ import { useAuth } from '../auth/AuthContext';
 import { api, errorText, formatMoney } from '../api';
 import AIAssistant from '../components/AIAssistant/AIAssistant';
 import { MenuSection, ShoppingCart, ReservationForm } from '../components/CustomerPortal';
+import { Alert } from '../components/common/Icon';
 
 const LoginPrompt = ({ what }) => (
-  <div className="alert alert-info">
+  <Alert type="info">
     <Link to="/login" state={{ from: '/customer' }}>Log in</Link> to {what}.
-  </div>
+  </Alert>
 );
 
 const Customer = () => {
@@ -23,6 +24,7 @@ const Customer = () => {
   const [orders, setOrders] = useState([]);
   const [reservations, setReservations] = useState([]);
   const [filters, setFilters] = useState({ category: 'all', search: '' });
+  const [orderNotice, setOrderNotice] = useState('');
 
   useEffect(() => {
     api.get('/menu').then(setMenu).catch((err) => setMenuError(errorText(err)));
@@ -100,8 +102,15 @@ const Customer = () => {
     });
     setCart([]);
     loadMyData();
+    // Show the confirmation on the My Orders tab, where checkout takes you
+    setOrderNotice(`Order #${result.orderId} placed! Total ${formatMoney(result.totalPrice)}. Pick it up in 15-20 minutes.`);
     setActiveTab('orders');
     return result;
+  };
+
+  const openTab = (tab) => {
+    setOrderNotice('');
+    setActiveTab(tab);
   };
 
   const handleReservation = async (reservation) => {
@@ -115,7 +124,11 @@ const Customer = () => {
   return (
     <div className="customer-portal">
       <div className="container">
-        <h2>Customer Portal</h2>
+        <header className="page-header">
+          <p className="eyebrow">Menu &amp; Booking</p>
+          <h1>{user ? `Welcome, ${user.name}` : 'Our Menu'}</h1>
+          <p className="muted">Order for pickup, reserve a table, or ask our AI concierge.</p>
+        </header>
 
         <div className="customer-layout">
           <div className="ai-sidebar">
@@ -124,23 +137,23 @@ const Customer = () => {
 
           <div className="main-content">
             <div className="tabs">
-              <button className={activeTab === 'menu' ? 'tab active' : 'tab'} onClick={() => setActiveTab('menu')}>
+              <button className={activeTab === 'menu' ? 'tab active' : 'tab'} onClick={() => openTab('menu')}>
                 Menu
               </button>
-              <button className={activeTab === 'cart' ? 'tab active' : 'tab'} onClick={() => setActiveTab('cart')}>
+              <button className={activeTab === 'cart' ? 'tab active' : 'tab'} onClick={() => openTab('cart')}>
                 Cart ({cartCount})
               </button>
-              <button className={activeTab === 'orders' ? 'tab active' : 'tab'} onClick={() => setActiveTab('orders')}>
+              <button className={activeTab === 'orders' ? 'tab active' : 'tab'} onClick={() => openTab('orders')}>
                 My Orders{user ? ` (${orders.length})` : ''}
               </button>
-              <button className={activeTab === 'reservations' ? 'tab active' : 'tab'} onClick={() => setActiveTab('reservations')}>
+              <button className={activeTab === 'reservations' ? 'tab active' : 'tab'} onClick={() => openTab('reservations')}>
                 Reservations
               </button>
             </div>
 
             {activeTab === 'menu' && (
               <>
-                {menuError && <div className="alert alert-error">Couldn't load the menu: {menuError}</div>}
+                {menuError && <Alert type="error">Couldn't load the menu: {menuError}</Alert>}
                 <MenuSection
                   menuItems={filteredMenu}
                   categories={categories}
@@ -163,11 +176,12 @@ const Customer = () => {
 
             {activeTab === 'orders' && (
               <div className="orders-section">
-                <h3>My Orders</h3>
+                <h2 className="section-title">My Orders</h2>
+                {orderNotice && <Alert type="success" onClose={() => setOrderNotice('')}>{orderNotice}</Alert>}
                 {!user ? (
                   <LoginPrompt what="see your orders" />
                 ) : orders.length === 0 ? (
-                  <p>No orders yet</p>
+                  <p className="empty-state">No orders yet. Your pickup orders will show up here.</p>
                 ) : (
                   <div className="orders-list">
                     {orders.map((order) => (

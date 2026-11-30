@@ -1,37 +1,35 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { errorText, formatMoney } from '../../api';
+import { Alert } from '../common/Icon';
 
 const ShoppingCart = ({ cart, canCheckout, onUpdateQuantity, onRemoveFromCart, onCheckout }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   // This is only a preview. The backend works out the real total from the database prices.
   const cartTotal = cart.reduce((total, item) => total + Number(item.price) * item.quantity, 0);
 
+  // On success the page switches to My Orders and shows the confirmation there;
+  // on failure we stay here and show what went wrong.
   const handleCheckout = async () => {
     setError('');
-    setSuccess('');
     setBusy(true);
     try {
-      const result = await onCheckout();
-      setSuccess(`Order #${result.orderId} placed! Total ${formatMoney(result.totalPrice)}. Pick it up in 15-20 minutes.`);
+      await onCheckout();
     } catch (err) {
       setError(errorText(err));
-    } finally {
       setBusy(false);
     }
   };
 
   return (
     <div className="cart-section">
-      <h3>Shopping Cart</h3>
-      {success && <div className="alert alert-success">{success}</div>}
-      {error && <div className="alert alert-error">{error}</div>}
+      <h2 className="section-title">Your Cart</h2>
+      {error && <Alert type="error">{error}</Alert>}
 
       {cart.length === 0 ? (
-        !success && <p>Your cart is empty</p>
+        <p className="empty-state">Your cart is empty. Add a dish from the menu to get started.</p>
       ) : (
         <>
           <div className="cart-items">
@@ -64,13 +62,13 @@ const ShoppingCart = ({ cart, canCheckout, onUpdateQuantity, onRemoveFromCart, o
 
           <div className="cart-actions">
             {canCheckout ? (
-              <button onClick={handleCheckout} className="btn btn-primary" disabled={busy}>
+              <button onClick={handleCheckout} className="btn btn-primary btn-lg" disabled={busy}>
                 {busy ? 'Placing order…' : 'Place Pickup Order'}
               </button>
             ) : (
-              <div className="alert alert-info">
+              <Alert type="info">
                 <Link to="/login" state={{ from: '/customer' }}>Log in</Link> to place your order.
-              </div>
+              </Alert>
             )}
           </div>
         </>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { api, errorText } from '../../api';
+import Icon, { Alert } from '../common/Icon';
 
 const GREETING = {
   role: 'assistant',
@@ -14,10 +15,13 @@ const AIAssistant = ({ onBooked }) => {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [recommendations, setRecommendations] = useState(null);
-  const messagesEndRef = useRef(null);
+  const messagesRef = useRef(null);
 
+  // Show the newest message by scrolling only the chat box.
+  // (scrollIntoView would also scroll the whole page, which jumped the page on phones.)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const box = messagesRef.current;
+    if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   }, [messages, isLoading]);
 
   // Start a fresh conversation when a different person logs in
@@ -69,16 +73,22 @@ const AIAssistant = ({ onBooked }) => {
 
   return (
     <div className="ai-assistant">
-      <h3>🤖 AI Restaurant Assistant</h3>
+      <div className="ai-header">
+        <span className="ai-badge"><Icon name="sparkle" size={20} /></span>
+        <div>
+          <h2>AI Concierge</h2>
+          <p className="muted small">Menu questions &amp; table bookings</p>
+        </div>
+      </div>
 
       {!user ? (
-        <div className="alert alert-info">
+        <Alert type="info">
           <Link to="/login" state={{ from: '/customer' }}>Log in</Link> to chat with the assistant.
-        </div>
+        </Alert>
       ) : (
         <>
           <div className="chat-container">
-            <div className="chat-messages" aria-live="polite">
+            <div className="chat-messages" aria-live="polite" ref={messagesRef}>
               {messages.map((message, index) => (
                 <div key={index} className={`message ${message.role === 'user' ? 'user' : 'bot'}${message.error ? ' error' : ''}`}>
                   {message.text.split('\n').map((line, i) => (
@@ -88,10 +98,11 @@ const AIAssistant = ({ onBooked }) => {
               ))}
               {isLoading && (
                 <div className="message bot">
-                  <div className="typing-indicator">Thinking…</div>
+                  <div className="typing-indicator" aria-label="Thinking">
+                    <span /><span /><span />
+                  </div>
                 </div>
               )}
-              <div ref={messagesEndRef} />
             </div>
 
             <form className="chat-input" onSubmit={handleSend}>
@@ -104,13 +115,15 @@ const AIAssistant = ({ onBooked }) => {
                 disabled={isLoading}
                 aria-label="Message the assistant"
               />
-              <button type="submit" disabled={isLoading || !input.trim()}>Send</button>
+              <button type="submit" disabled={isLoading || !input.trim()} aria-label="Send message">
+                <Icon name="send" size={18} />
+              </button>
             </form>
           </div>
 
           <div className="recommendations-section">
             <h4>Based on your past orders</h4>
-            <button onClick={handleGetRecommendations} className="btn btn-secondary" disabled={isLoading}>
+            <button onClick={handleGetRecommendations} className="btn btn-outline btn-sm" disabled={isLoading}>
               Get Recommendations
             </button>
             {recommendations && (

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorText, formatMoney } from '../api';
+import { Alert } from '../components/common/Icon';
 
 const ORDER_STATUSES = ['pending', 'preparing', 'ready', 'delivered', 'cancelled'];
 const RESERVATION_STATUSES = ['pending', 'confirmed', 'seated', 'completed', 'cancelled'];
@@ -133,13 +134,14 @@ const Admin = () => {
   return (
     <div className="admin-dashboard">
       <div className="container">
-        <h2>Admin Dashboard</h2>
+        <header className="page-header">
+          <p className="eyebrow">Admin</p>
+          <h1>Dashboard</h1>
+          <p className="muted">Manage the menu, orders and reservations.</p>
+        </header>
 
         {notice && (
-          <div className={`alert alert-${notice.type}`}>
-            {notice.text}
-            <button type="button" className="alert-close" onClick={() => setNotice(null)} aria-label="Dismiss">×</button>
-          </div>
+          <Alert type={notice.type} onClose={() => setNotice(null)}>{notice.text}</Alert>
         )}
 
         <div className="stats-grid">
@@ -166,7 +168,7 @@ const Admin = () => {
               <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="menu-form-title">
                 <div className="modal">
                   <h4 id="menu-form-title">{editingId ? 'Edit' : 'Add'} Menu Item</h4>
-                  {formError && <div className="alert alert-error">{formError}</div>}
+                  {formError && <Alert type="error">{formError}</Alert>}
                   <form onSubmit={handleSave}>
                     <div className="form-group">
                       <label htmlFor="item-name">Name</label>
@@ -202,7 +204,7 @@ const Admin = () => {
                       <button type="submit" className="btn btn-primary" disabled={saving}>
                         {saving ? 'Saving…' : editingId ? 'Update Item' : 'Add Item'}
                       </button>
-                      <button type="button" onClick={closeForm} className="btn btn-secondary">Cancel</button>
+                      <button type="button" onClick={closeForm} className="btn btn-ghost">Cancel</button>
                     </div>
                   </form>
                 </div>
@@ -219,8 +221,8 @@ const Admin = () => {
                     {item.description && <p>{item.description}</p>}
                   </div>
                   <div className="item-actions">
-                    <button onClick={() => openForm(item)} className="btn btn-secondary">Edit</button>
-                    <button onClick={() => handleDelete(item)} className="btn btn-danger">Delete</button>
+                    <button onClick={() => openForm(item)} className="btn btn-outline btn-sm">Edit</button>
+                    <button onClick={() => handleDelete(item)} className="btn btn-danger btn-sm">Delete</button>
                   </div>
                 </div>
               ))}

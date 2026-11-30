@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { errorText } from '../../api';
+import Icon, { Alert } from '../common/Icon';
 
 // Today's date as YYYY-MM-DD in local time, for the date picker's minimum
 const todayLocal = () => {
@@ -41,42 +42,56 @@ const ReservationForm = ({ reservations, onSubmit }) => {
   return (
     <div className="reservation-section">
       <div className="reservation-form">
-        <h3>Make a Reservation</h3>
-        {success && <div className="alert alert-success">{success}</div>}
-        {error && <div className="alert alert-error">{error}</div>}
+        <h2 className="section-title">Reserve a Table</h2>
+        <p className="muted form-intro">Bookings from 10:00 to 21:00, for up to 10 guests.</p>
+        {success && <Alert type="success">{success}</Alert>}
+        {error && <Alert type="error">{error}</Alert>}
         <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label htmlFor="res-date">Date</label>
-            <input id="res-date" type="date" min={todayLocal()} value={form.date} onChange={update('date')} required />
-          </div>
-          <div className="form-group">
-            <label htmlFor="res-time">Time</label>
-            <input id="res-time" type="time" min="10:00" max="21:00" step="900" value={form.time} onChange={update('time')} required />
-            <small className="muted">We take bookings from 10:00 to 21:00</small>
+          <div className="form-row">
+            <div className="form-group">
+              <label htmlFor="res-date">Date</label>
+              <input id="res-date" type="date" min={todayLocal()} value={form.date} onChange={update('date')} required />
+            </div>
+            <div className="form-group">
+              <label htmlFor="res-time">Time</label>
+              <input id="res-time" type="time" min="10:00" max="21:00" step="900" value={form.time} onChange={update('time')} required />
+            </div>
           </div>
           <div className="form-group">
             <label htmlFor="res-size">Number of guests</label>
             <input id="res-size" type="number" min="1" max="10" value={form.party_size} onChange={update('party_size')} required />
-            <small className="muted">For more than 10 guests, please call us</small>
+            <small className="hint">For more than 10 guests, please call us.</small>
           </div>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={busy}>
             {busy ? 'Booking…' : 'Book Table'}
           </button>
         </form>
       </div>
 
       <div className="reservation-list">
-        <h3>Your Reservations</h3>
+        <h2 className="section-title">Your Reservations</h2>
         {reservations.length === 0 ? (
-          <p>No reservations yet</p>
+          <p className="empty-state">No reservations yet. Your bookings will show up here.</p>
         ) : (
-          reservations.map((r) => (
-            <div key={r.id} className="reservation-item">
-              <p><strong>{formatDate(r.date)}</strong> at {r.time}</p>
-              <p>{r.party_size} {r.party_size === 1 ? 'guest' : 'guests'}</p>
-              <p><span className={`status ${r.status}`}>{r.status}</span></p>
-            </div>
-          ))
+          reservations.map((r) => {
+            const [y, m, d] = r.date.split('-').map(Number);
+            const day = new Date(y, m - 1, d);
+            return (
+              <div key={r.id} className="reservation-item">
+                <div className="event-date small-date" aria-hidden="true">
+                  <span className="event-month">{day.toLocaleDateString(undefined, { month: 'short' })}</span>
+                  <span className="event-day">{d}</span>
+                </div>
+                <div className="reservation-details">
+                  <p className="reservation-when">{formatDate(r.date)} · {r.time}</p>
+                  <p className="muted small">
+                    <Icon name="users" size={14} /> {r.party_size} {r.party_size === 1 ? 'guest' : 'guests'}
+                  </p>
+                </div>
+                <span className={`status ${r.status}`}>{r.status}</span>
+              </div>
+            );
+          })
         )}
       </div>
     </div>

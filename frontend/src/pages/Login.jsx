@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { errorText } from '../api';
+import { Alert } from '../components/common/Icon';
 
 const Login = () => {
   const { user, login, register } = useAuth();
@@ -36,11 +37,17 @@ const Login = () => {
   };
 
   return (
-    <div className="container">
+    <div className="container auth-page">
       <div className="auth-card">
-        <h2>{mode === 'login' ? 'Log in' : 'Create an account'}</h2>
+        <p className="eyebrow">{mode === 'login' ? 'Welcome back' : 'Join us'}</p>
+        <h1 className="auth-title">{mode === 'login' ? 'Log in' : 'Create an account'}</h1>
+        <p className="muted auth-subtitle">
+          {mode === 'login'
+            ? 'Log in to order, book a table and chat with our assistant.'
+            : 'Sign up to order online and reserve tables.'}
+        </p>
 
-        {error && <div className="alert alert-error">{error}</div>}
+        {error && <Alert type="error">{error}</Alert>}
 
         <form onSubmit={handleSubmit}>
           {mode === 'register' && (

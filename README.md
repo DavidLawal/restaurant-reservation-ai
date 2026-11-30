@@ -20,6 +20,12 @@ Built as my Full-Stack project at Bow Valley College.
 - Confirm, seat, complete or cancel reservations
 - See today's orders, revenue and the most popular dish
 
+**Design**
+- Dark, upscale look with a gold accent, Playfair Display headings and Inter body text
+- One shared set of colours, fonts and spacing (CSS variables in `frontend/src/styles/App.css`)
+- Works on phones: a menu button, stacked layouts and no sideways scrolling
+- Clear error, success and info messages, readable by screen readers
+
 **Under the hood**
 - Every API endpoint validates its input with Zod and returns clear, field-by-field error messages
 - Login uses bcrypt-hashed passwords and a JWT stored in an httpOnly cookie
@@ -50,6 +56,10 @@ Built as my Full-Stack project at Bow Valley College.
 | Admin: menu | Admin: orders |
 |---|---|
 | ![Admin menu management](docs/screenshots/admin-menu.png) | ![Admin order management](docs/screenshots/admin-orders.png) |
+
+| On a phone | |
+|---|---|
+| <img src="docs/screenshots/phone-home.png" alt="Home page on a phone" width="300"> | <img src="docs/screenshots/phone-menu.png" alt="Menu on a phone" width="300"> |
 
 ## Project structure
 
